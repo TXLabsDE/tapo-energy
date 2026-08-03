@@ -1,6 +1,4 @@
 <div align="center">
-  <img src="custom_components/tapo_energy/brand/logo.png" alt="Tapo Energy" width="360">
-
   # Tapo Energy for Home Assistant
 
   Local energy monitoring and switching for TP-Link Tapo P110 and P115 smart plugs.
