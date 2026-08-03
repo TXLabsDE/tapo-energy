@@ -1,27 +1,14 @@
-"""Schlanke API-Schicht für Tapo P110/P115 (KLAP, Port 80).
-
-Verbindet über python-kasa, fragt aber nur gezielt einzelne Methoden ab
-(statt device.update(), das einen kompletten Abfrage-Zyklus anstößt):
-  - get_device_info  -> is_on, Name, Modell, Geräte-ID
-  - get_energy_usage -> aktuelle Leistung (W) + Verbrauch heute/Monat (kWh)
-  - set_device_info  -> Ein/Aus
-
-Dadurch wird weder multipleRequest noch ein voller update()-Zyklus
-gesendet. Der Verbindungstyp wird explizit als KLAP auf Port 80 gesetzt;
-ohne diese Angabe wählt python-kasa den Legacy-XOR-Transport auf Port
-9999, den die P110/P115-Firmware nicht mehr bedient.
-"""
+"""Lean API client for Tapo P110/P115 plugs using KLAP on port 80."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 from dataclasses import asdict, dataclass
 from typing import Any, Dict
 
-# Debug-Logger auskommentiert (HACS/Release) – zum Reaktivieren entfernen.
-# import logging
-# _LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 def _import_kasa():
@@ -76,44 +63,61 @@ class TapoEnergyClient:
 
     async def async_connect(self) -> None:
         async with self._lock:
-            if self._connected and self._device is not None:
-                return
-            loop = asyncio.get_running_loop()
-            (
-                Device,
-                DeviceConfig,
-                Credentials,
-                DeviceConnectionParameters,
-                DeviceEncryptionType,
-                DeviceFamily,
-            ) = await loop.run_in_executor(None, _import_kasa)
-            creds = (
-                Credentials(self._username, self._password)
-                if self._username
-                else None
-            )
-            # Explizit KLAP-Transport auf Port 80 erzwingen.
-            config = DeviceConfig(
-                host=self._host,
-                credentials=creds,
-                batch_size=self._batch_size,
-                port_override=self._port,
-                connection_type=DeviceConnectionParameters(
-                    device_family=DeviceFamily.SmartTapoPlug,
-                    encryption_type=DeviceEncryptionType.Klap,
-                    https=False,
-                    http_port=self._port,
-                ),
-            )
-            self._device = await Device.connect(config=config)
-            if self._device is None:
-                raise RuntimeError(f"Cannot connect to plug at {self._host}")
-            self._connected = True
+            await self._async_connect_locked()
+
+    async def _async_connect_locked(self) -> None:
+        """Connect while the caller holds ``_lock``."""
+        if self._connected and self._device is not None:
+            return
+        loop = asyncio.get_running_loop()
+        (
+            Device,
+            DeviceConfig,
+            Credentials,
+            DeviceConnectionParameters,
+            DeviceEncryptionType,
+            DeviceFamily,
+        ) = await loop.run_in_executor(None, _import_kasa)
+        creds = (
+            Credentials(self._username, self._password)
+            if self._username
+            else None
+        )
+        config = DeviceConfig(
+            host=self._host,
+            credentials=creds,
+            batch_size=self._batch_size,
+            port_override=self._port,
+            connection_type=DeviceConnectionParameters(
+                device_family=DeviceFamily.SmartTapoPlug,
+                encryption_type=DeviceEncryptionType.Klap,
+                https=False,
+                http_port=self._port,
+            ),
+        )
+        self._device = await Device.connect(config=config)
+        if self._device is None:
+            raise RuntimeError(f"Cannot connect to plug at {self._host}")
+        self._connected = True
 
     async def async_close(self) -> None:
         async with self._lock:
-            self._connected = False
-            self._device = None
+            await self._async_disconnect_locked()
+
+    async def _async_disconnect_locked(self) -> None:
+        """Close the protocol and clear state while the caller holds ``_lock``."""
+        device = self._device
+        self._connected = False
+        self._device = None
+        if device is None:
+            return
+        protocol = getattr(device, "protocol", None)
+        close = getattr(protocol, "close", None)
+        if close is not None:
+            try:
+                await close()
+            except Exception as err:
+                _LOGGER.debug("Error closing connection to %s: %s", self._host, err)
 
     @staticmethod
     def _derive_device_id(dev: Any) -> str:
@@ -132,18 +136,45 @@ class TapoEnergyClient:
         except Exception:
             return str(nickname)
 
-    async def _query_single(self, method: str, params: dict | None = None) -> dict:
-        """Eine einzelne Methode abfragen (kein multipleRequest)."""
+    @staticmethod
+    def _is_klap_security_error(err: Exception) -> bool:
+        """Return whether python-kasa reported a post-handshake KLAP 403."""
+        message = str(err).lower()
+        return (
+            err.__class__.__name__ == "_RetryableError"
+            and "security error" in message
+            and "handshake" in message
+        )
+
+    async def _query_single_once(
+        self, method: str, params: dict | None = None
+    ) -> dict:
         request = {method: params or {}}
         resp = await self._device.protocol.query(request, retry_count=0)
         result = (resp or {}).get(method) or {}
         return result if isinstance(result, dict) else {}
 
+    async def _query_single(self, method: str, params: dict | None = None) -> dict:
+        """Query one method and rebuild the KLAP client once after a 403."""
+        try:
+            return await self._query_single_once(method, params)
+        except Exception as err:
+            if not self._is_klap_security_error(err):
+                raise
+            _LOGGER.warning(
+                "KLAP session for %s was rejected while calling %s; "
+                "reconnecting and retrying once",
+                self._host,
+                method,
+            )
+            await self._async_disconnect_locked()
+            await self._async_connect_locked()
+            return await self._query_single_once(method, params)
+
     async def async_refresh(self) -> Dict[str, Dict[str, Any]]:
         await self.async_connect()
         async with self._lock:
             info = await self._query_single("get_device_info")
-            # _LOGGER.debug("get_device_info %s -> %s", self._host, info)
 
             dev_id = info.get("device_id") or self._derive_device_id(self._device)
             name = (
@@ -155,34 +186,27 @@ class TapoEnergyClient:
             is_on = bool(info.get("device_on"))
 
             raw = await self._query_single("get_energy_usage")
-            # _LOGGER.debug("get_energy_usage %s -> %s", self._host, raw)
             if isinstance(raw.get("energy"), dict):
                 raw = raw["energy"]
 
             def _div1000(val: Any) -> float | None:
                 return val / 1000 if isinstance(val, (int, float)) else None
 
-            current_w = _div1000(raw.get("current_power"))
-            today_kwh = _div1000(raw.get("today_energy"))
-            month_kwh = _div1000(raw.get("month_energy"))
-
             state = PlugState(
                 device_id=dev_id,
                 name=name,
                 is_on=is_on,
-                current_power_w=current_w,
-                today_energy_kwh=today_kwh,
-                month_energy_kwh=month_kwh,
+                current_power_w=_div1000(raw.get("current_power")),
+                today_energy_kwh=_div1000(raw.get("today_energy")),
+                month_energy_kwh=_div1000(raw.get("month_energy")),
                 model=model,
                 online=True,
             )
             return {"devices": {dev_id: asdict(state)}}
 
     async def async_set_state(self, device_id: str, on: bool) -> None:
+        await self.async_connect()
         async with self._lock:
-            if self._device is None:
-                raise RuntimeError("Not connected")
-            # _LOGGER.debug("set_device_info %s -> device_on=%s", self._host, on)
-            await self._device.protocol.query(
-                {"set_device_info": {"device_on": bool(on)}}, retry_count=0
+            await self._query_single(
+                "set_device_info", {"device_on": bool(on)}
             )
