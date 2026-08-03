@@ -1,7 +1,5 @@
 <div align="center">
-  # Tapo Energy for Home Assistant
 
-  Local energy monitoring and switching for TP-Link Tapo P110 and P115 smart plugs.
 
   [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white)](https://hacs.xyz/docs/faq/custom_repositories/)
   [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.4%2B-18BCF2?style=for-the-badge&logo=home-assistant&logoColor=white)](https://www.home-assistant.io/)
@@ -11,6 +9,11 @@
 </div>
 
 ---
+
+
+# Tapo Energy for Home Assistant
+
+  Local energy monitoring and switching for TP-Link Tapo P110 and P115 smart plugs.
 
 ## English
 
