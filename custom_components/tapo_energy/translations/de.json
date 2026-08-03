@@ -1,0 +1,32 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Diese Steckdose ist bereits eingerichtet."
+    },
+    "error": {
+      "cannot_connect": "Verbindung fehlgeschlagen. Bitte IP-Adresse, Zugangsdaten und die Kompatibilität mit Drittanbieter-Apps prüfen."
+    },
+    "step": {
+      "user": {
+        "data": {
+          "host": "IP-Adresse",
+          "password": "Passwort",
+          "username": "E-Mail-Adresse des Tapo-Kontos"
+        },
+        "description": "Eine Tapo P110 oder P115 Steckdose verbinden.",
+        "title": "Tapo Energy Steckdose hinzufügen"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Abfrageintervall (Sekunden)"
+        },
+        "title": "Tapo Energy Optionen"
+      }
+    }
+  },
+  "title": "Tapo Energy"
+}

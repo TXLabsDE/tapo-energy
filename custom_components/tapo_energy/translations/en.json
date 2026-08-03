@@ -1,0 +1,32 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This plug is already configured."
+    },
+    "error": {
+      "cannot_connect": "Failed to connect. Check the IP address, credentials, and third-party app compatibility setting."
+    },
+    "step": {
+      "user": {
+        "data": {
+          "host": "IP address",
+          "password": "Password",
+          "username": "Tapo account email"
+        },
+        "description": "Connect a Tapo P110 or P115 smart plug.",
+        "title": "Add Tapo Energy plug"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        },
+        "title": "Tapo Energy options"
+      }
+    }
+  },
+  "title": "Tapo Energy"
+}
