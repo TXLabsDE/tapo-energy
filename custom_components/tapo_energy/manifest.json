@@ -2,7 +2,6 @@
   "domain": "tapo_energy",
   "name": "Tapo Energy",
   "version": "0.2.0",
-  "homeassistant": "2022.11.0",
   "config_flow": true,
   "documentation": "https://github.com/MTTPoll/tapo-energy",
   "issue_tracker": "https://github.com/MTTPoll/tapo-energy/issues",
