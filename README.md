@@ -25,6 +25,7 @@
 - UI-based setup and configurable polling interval
 - One config entry per plug
 - KLAP transport on port 80 with individual requests for firmware compatibility
+- Automatic one-time session recovery if a plug rejects an expired KLAP session
 
 ### Supported devices
 
@@ -109,6 +110,7 @@ Update the plug to the latest firmware available in the Tapo app. If the problem
 - Einrichtung über die Benutzeroberfläche und einstellbares Abfrageintervall
 - Ein Konfigurationseintrag pro Steckdose
 - KLAP-Transport über Port 80 mit Einzelanfragen für hohe Firmware-Kompatibilität
+- Einmalige automatische Sitzungswiederherstellung bei abgelehnter KLAP-Sitzung
 
 ### Unterstützte Geräte
 
