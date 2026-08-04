@@ -5,10 +5,32 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from typing import Any, Dict
 
 _LOGGER = logging.getLogger(__name__)
+_SUPPRESS_HANDLED_KLAP_403 = ContextVar(
+    "tapo_energy_suppress_handled_klap_403", default=False
+)
+
+
+class _HandledKlap403Filter(logging.Filter):
+    """Hide only KLAP 403 records produced inside our recovery path."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not _SUPPRESS_HANDLED_KLAP_403.get():
+            return True
+        message = record.getMessage()
+        return not (
+            message.startswith("Query failed after successful authentication:")
+            and "Response status is 403" in message
+        )
+
+
+logging.getLogger("kasa.transports.klaptransport").addFilter(
+    _HandledKlap403Filter()
+)
 
 
 def _import_kasa():
@@ -150,7 +172,11 @@ class TapoEnergyClient:
         self, method: str, params: dict | None = None
     ) -> dict:
         request = {method: params or {}}
-        resp = await self._device.protocol.query(request, retry_count=0)
+        token = _SUPPRESS_HANDLED_KLAP_403.set(True)
+        try:
+            resp = await self._device.protocol.query(request, retry_count=0)
+        finally:
+            _SUPPRESS_HANDLED_KLAP_403.reset(token)
         result = (resp or {}).get(method) or {}
         return result if isinstance(result, dict) else {}
 
@@ -161,7 +187,7 @@ class TapoEnergyClient:
         except Exception as err:
             if not self._is_klap_security_error(err):
                 raise
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "KLAP session for %s was rejected while calling %s; "
                 "reconnecting and retrying once",
                 self._host,
