@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +18,15 @@ _API_MODULE = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _API_MODULE
 _SPEC.loader.exec_module(_API_MODULE)
 TapoEnergyClient = _API_MODULE.TapoEnergyClient
+
+
+class _RecordHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
 
 
 class _RetryableError(Exception):
@@ -35,6 +45,59 @@ class _FakeDevice:
 
 
 class TapoEnergyClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_handled_klap_403_record_is_suppressed(self) -> None:
+        logger = logging.getLogger("kasa.transports.klaptransport")
+        handler = _RecordHandler()
+        old_level = logger.level
+        logger.setLevel(logging.ERROR)
+        logger.addHandler(handler)
+        try:
+            async def query(*args, **kwargs):
+                logger.error(
+                    "Query failed after successful authentication: "
+                    "Host is 192.0.2.1, Response status is 403"
+                )
+                return {"get_device_info": {"device_id": "plug-1"}}
+
+            client = TapoEnergyClient("192.0.2.1")
+            protocol = _FakeProtocol([])
+            protocol.query = AsyncMock(side_effect=query)
+            client._device = _FakeDevice(protocol)
+
+            await client._query_single_once("get_device_info")
+
+            self.assertEqual(handler.records, [])
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(old_level)
+
+    async def test_unrelated_kasa_error_is_not_suppressed(self) -> None:
+        logger = logging.getLogger("kasa.transports.klaptransport")
+        handler = _RecordHandler()
+        old_level = logger.level
+        logger.setLevel(logging.ERROR)
+        logger.addHandler(handler)
+        try:
+            async def query(*args, **kwargs):
+                logger.error("Unexpected KLAP transport failure")
+                return {"get_device_info": {"device_id": "plug-1"}}
+
+            client = TapoEnergyClient("192.0.2.1")
+            protocol = _FakeProtocol([])
+            protocol.query = AsyncMock(side_effect=query)
+            client._device = _FakeDevice(protocol)
+
+            await client._query_single_once("get_device_info")
+
+            self.assertEqual(len(handler.records), 1)
+            self.assertEqual(
+                handler.records[0].getMessage(),
+                "Unexpected KLAP transport failure",
+            )
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(old_level)
+
     async def test_security_error_reconnects_and_retries_once(self) -> None:
         client = TapoEnergyClient("192.0.2.1")
         old_protocol = _FakeProtocol(
