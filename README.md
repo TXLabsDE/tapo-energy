@@ -11,9 +11,15 @@
 ---
 
 
-# Tapo Energy for Home Assistant
+# TXLabs · Tapo Energy
 
-  Local energy monitoring and switching for TP-Link Tapo P110 and P115 smart plugs.
+**Local energy monitoring and switching for Tapo P110 and P115.**
+
+TXLabs designed and integrated a local TPAP adapter to bring newer Tapo firmware into energy monitoring and switching. Read current power, daily and monthly consumption, and control the relay using the existing Tapo account. No additional cloud service or firmware modification is needed. TXLabs confirmed both models in practical Energy Cockpit testing with firmware current at the time.
+
+**Deutsch:** TXLabs hat den lokalen TPAP-Adapter für P110 und P115 entwickelt und integriert. So lassen sich Leistung und Verbrauch lokal erfassen und die Steckdosen mit dem vorhandenen Tapo-Konto schalten. Kein zusätzlicher Cloud-Dienst, keine Firmware-Änderung. Beide Modelle hat TXLabs im Energy Cockpit mit der zum Testzeitpunkt aktuellen Firmware im Einsatz bestätigt.
+
+[TXLabs TPAP implementation / TPAP-Integration ansehen](https://github.com/TXLabsDE/tapo-energy/pull/1)
 
 ## English
 
@@ -185,13 +191,9 @@ Die Steckdose über die Tapo-App auf die neueste verfügbare Firmware aktualisie
 
 ---
 
-## TXLabs contribution / TXLabs-Beitrag
+## Credits / Danksagung
 
-TXLabs integrated the local TPAP adapter and confirmed the P110 and P115 in practical testing with the firmware current at the time. The device test used TXLabs Energy Cockpit; the Python adapter in this fork was checked separately with automated tests.
-
-TXLabs hat den lokalen TPAP-Adapter integriert und P110 und P115 mit der zum Testzeitpunkt aktuellen Firmware im Praxiseinsatz bestätigt. Der Gerätetest erfolgte im TXLabs Energy Cockpit. Der Python-Adapter in diesem Fork wurde separat automatisiert geprüft.
-
-The original integration is by [MTTPoll](https://github.com/MTTPoll/tapo-energy). The TPAP adapter uses Mihai Dinculescu’s [tapo library](https://github.com/mihai-dinculescu/tapo) (MIT); the existing KLAP adapter uses [python-kasa](https://github.com/python-kasa/python-kasa).
+TPAP integration and testing: **TXLabs**. Original integration: [MTTPoll](https://github.com/MTTPoll/tapo-energy). The adapter uses Mihai Dinculescu’s [tapo library](https://github.com/mihai-dinculescu/tapo) (MIT); the existing KLAP path uses [python-kasa](https://github.com/python-kasa/python-kasa).
 
 ## Technical details / Technische Details
 
@@ -209,4 +211,4 @@ Fehlerberichte und Pull Requests sind willkommen. Bitte bei Fehlern Steckdosenmo
 
 ## License / Lizenz
 
-Released under the [MIT License](LICENSE). / Veröffentlicht unter der [MIT-Lizenz](LICENSE).
+TXLabs contributions are released under the [MIT License](LICENSE). Original project and third-party notices are retained. / TXLabs-Beiträge stehen unter der [MIT-Lizenz](LICENSE). Die Hinweise zu Originalprojekt und Bibliotheken bleiben erhalten.
