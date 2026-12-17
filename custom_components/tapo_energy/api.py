@@ -1,10 +1,14 @@
-"""Lean API client for Tapo P110/P115 plugs using KLAP on port 80."""
+"""Local KLAP and account-authenticated TPAP clients for Tapo P110/P115."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
+import json
 import logging
+import math
+import re
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from typing import Any, Dict
@@ -53,6 +57,115 @@ def _import_kasa():
     )
 
 
+# Restrict the newly added TPAP path to private IPv4 addresses. The existing
+# KLAP path retains its original hostname and port configuration.
+_TPAP_NETWORKS = tuple(
+    ipaddress.IPv4Network(cidr)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+_TPAP_MODELS = re.compile(r"P(?:110|115)(?:\([^()]{1,12}\))?", re.IGNORECASE)
+_TPAP_AUTH_ERRORS = (
+    "TPAP_CREDENTIALS", "TPAP_AUTH_ATTEMPTS_LIMIT", "TPAP_HASH_MISMATCH"
+)
+
+
+def _tpap_ipv4(host: str) -> str | None:
+    try:
+        addr = ipaddress.IPv4Address(host)
+    except ipaddress.AddressValueError:
+        return None
+    if not any(addr in network for network in _TPAP_NETWORKS):
+        return None
+    return str(addr)
+
+
+async def _async_reports_tpap(host: str, port: int) -> bool:
+    """Check only the configured local host, without passwords or redirects."""
+    address = _tpap_ipv4(host)
+    if address is None or port != 80:
+        return False
+
+    from aiohttp import ClientError, ClientSession, ClientTimeout
+
+    payload = {"method": "login", "params": {"sub_method": "discover"}}
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=2), trust_env=False) as session:
+            async with session.post(
+                f"http://{address}:80/", json=payload, allow_redirects=False
+            ) as response:
+                if response.status != 200:
+                    return False
+                raw = bytearray()
+                async for chunk in response.content.iter_chunked(4096):
+                    if len(raw) + len(chunk) > 16384:
+                        return False
+                    raw.extend(chunk)
+                reply = json.loads(raw)
+    except (ClientError, TimeoutError, ValueError):
+        return False
+
+    result = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(result, dict) or reply.get("error_code") != 0:
+        return False
+    info = result.get("tpap")
+    if info is None and not result.get("tpap_preferred"):
+        return False
+    if (
+        not isinstance(info, dict)
+        or info.get("port") != 80
+        or info.get("tls", 0) != 0
+        or not isinstance(info.get("pake"), list)
+        or 2 not in info["pake"]
+        or 0 in info["pake"]
+    ):
+        raise RuntimeError("Unsupported TPAP mode: expected local HTTP port 80 and Tapo account login")
+    return True
+
+
+def _import_tapo_client():
+    from tapo import ApiClient
+
+    return ApiClient
+
+
+class _TpapAdapter:
+    """Adapt the maintained tapo binding to our single-request data contract."""
+
+    def __init__(self, handler: Any) -> None:
+        self._handler = handler
+
+    @classmethod
+    async def connect(cls, host: str, username: str, password: str) -> _TpapAdapter:
+        loop = asyncio.get_running_loop()
+        api_client = await loop.run_in_executor(None, _import_tapo_client)
+        client = api_client(username, password, timeout_s=4)
+        async with asyncio.timeout(12):
+            # The library uses the same energy-plug handler for both models.
+            handler = await client.p115(host)
+        return cls(handler)
+
+    async def query(self, method: str, params: dict | None = None) -> dict:
+        if method == "get_device_info":
+            info = await self._handler.get_device_info_json()
+            model = info.get("model") or info.get("device_model")
+            if (
+                not isinstance(model, str)
+                or _TPAP_MODELS.fullmatch(model.strip()) is None
+                or not isinstance(info.get("device_id"), str)
+                or not info["device_id"]
+                or not isinstance(info.get("device_on"), bool)
+            ):
+                raise ValueError("The authenticated device is not a supported P110/P115 plug")
+            return info
+        if method == "get_energy_usage":
+            data = await self._handler.get_energy_usage()
+            return data.to_dict()
+        if method == "set_device_info" and isinstance((params or {}).get("device_on"), bool):
+            await (self._handler.on() if params["device_on"] else self._handler.off())
+            return {}
+        raise ValueError("Unsupported TPAP operation")
+
+
 @dataclass
 class PlugState:
     device_id: str
@@ -82,6 +195,9 @@ class TapoEnergyClient:
         self._lock = asyncio.Lock()
         self._device: Any = None
         self._connected = False
+        self._transport: str | None = None
+        self._tpap: _TpapAdapter | None = None
+        self._tpap_auth_failed = False
 
     async def async_connect(self) -> None:
         async with self._lock:
@@ -89,7 +205,23 @@ class TapoEnergyClient:
 
     async def _async_connect_locked(self) -> None:
         """Connect while the caller holds ``_lock``."""
-        if self._connected and self._device is not None:
+        if self._connected and (self._device is not None or self._tpap is not None):
+            return
+        if self._transport is None and await _async_reports_tpap(self._host, self._port):
+            self._transport = "tpap"
+        if self._transport == "tpap":
+            if self._tpap_auth_failed or not self._username or not self._password:
+                raise RuntimeError("Check the Tapo account credentials and reload this plug")
+            try:
+                self._tpap = await _TpapAdapter.connect(
+                    self._host, self._username, self._password
+                )
+            except Exception as err:
+                if any(code in str(err) for code in _TPAP_AUTH_ERRORS):
+                    self._tpap_auth_failed = True
+                    raise RuntimeError("TPAP account login rejected; check credentials before reloading") from None
+                raise RuntimeError("TPAP connection failed") from None
+            self._connected = True
             return
         loop = asyncio.get_running_loop()
         (
@@ -121,6 +253,7 @@ class TapoEnergyClient:
         if self._device is None:
             raise RuntimeError(f"Cannot connect to plug at {self._host}")
         self._connected = True
+        self._transport = "klap"
 
     async def async_close(self) -> None:
         async with self._lock:
@@ -131,6 +264,7 @@ class TapoEnergyClient:
         device = self._device
         self._connected = False
         self._device = None
+        self._tpap = None
         if device is None:
             return
         protocol = getattr(device, "protocol", None)
@@ -181,7 +315,16 @@ class TapoEnergyClient:
         return result if isinstance(result, dict) else {}
 
     async def _query_single(self, method: str, params: dict | None = None) -> dict:
-        """Query one method and rebuild the KLAP client once after a 403."""
+        """Query once on TPAP, or preserve the existing one-time KLAP recovery."""
+        if self._tpap is not None:
+            try:
+                return await self._tpap.query(method, params)
+            except Exception as err:
+                if any(code in str(err) for code in _TPAP_AUTH_ERRORS):
+                    self._tpap_auth_failed = True
+                await self._async_disconnect_locked()
+                # Never retry a write with an unknown outcome.
+                raise RuntimeError(f"TPAP request failed: {method}") from None
         try:
             return await self._query_single_once(method, params)
         except Exception as err:
@@ -198,8 +341,8 @@ class TapoEnergyClient:
             return await self._query_single_once(method, params)
 
     async def async_refresh(self) -> Dict[str, Dict[str, Any]]:
-        await self.async_connect()
         async with self._lock:
+            await self._async_connect_locked()
             info = await self._query_single("get_device_info")
 
             dev_id = info.get("device_id") or self._derive_device_id(self._device)
@@ -208,7 +351,7 @@ class TapoEnergyClient:
                 or info.get("alias")
                 or f"Plug {dev_id}"
             )
-            model = info.get("device_model") or "Tapo Plug"
+            model = info.get("device_model") or info.get("model") or "Tapo Plug"
             is_on = bool(info.get("device_on"))
 
             raw = await self._query_single("get_energy_usage")
@@ -216,7 +359,7 @@ class TapoEnergyClient:
                 raw = raw["energy"]
 
             def _div1000(val: Any) -> float | None:
-                return val / 1000 if isinstance(val, (int, float)) else None
+                return val / 1000 if type(val) in (int, float) and math.isfinite(val) and val >= 0 else None
 
             state = PlugState(
                 device_id=dev_id,
@@ -231,8 +374,11 @@ class TapoEnergyClient:
             return {"devices": {dev_id: asdict(state)}}
 
     async def async_set_state(self, device_id: str, on: bool) -> None:
-        await self.async_connect()
         async with self._lock:
-            await self._query_single(
-                "set_device_info", {"device_on": bool(on)}
-            )
+            await self._async_connect_locked()
+            if self._tpap is not None:
+                # Addresses can change: do not switch a different authenticated plug.
+                info = await self._query_single("get_device_info")
+                if info.get("device_id") != device_id:
+                    raise RuntimeError("TPAP plug identity changed; switch was not sent")
+            await self._query_single("set_device_info", {"device_on": bool(on)})

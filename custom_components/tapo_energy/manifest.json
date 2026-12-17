@@ -8,6 +8,6 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/MTTPoll/tapo-energy/issues",
   "loggers": ["custom_components.tapo_energy"],
-  "requirements": ["python-kasa>=0.10.0"],
-  "version": "0.2.2"
+  "requirements": ["python-kasa>=0.10.0", "tapo==0.13.0"],
+  "version": "0.2.3"
 }
