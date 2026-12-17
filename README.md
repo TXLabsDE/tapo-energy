@@ -24,7 +24,7 @@
 - On/off control directly from Home Assistant
 - UI-based setup and configurable polling interval
 - One config entry per plug
-- KLAP transport on port 80 with individual requests for firmware compatibility
+- KLAP or TPAP on local HTTP port 80; individual requests on both paths
 - Automatic one-time session recovery if a plug rejects an expired KLAP session
 
 ### Supported devices
@@ -38,7 +38,7 @@
 
 ### Why this integration?
 
-Some P110/P115 firmware versions — notably P115 firmware 1.4.x — reject batched `multipleRequest` calls with HTTP 403 after successful authentication. Tapo Energy sends each request separately and explicitly uses KLAP over port 80. This avoids the problematic batched query path while keeping communication local.
+Some P110/P115 firmware versions — notably P115 firmware 1.4.x — reject batched `multipleRequest` calls with HTTP 403 after successful authentication. Tapo Energy sends each request separately. The original KLAP path remains available, and plugs advertising local account-based TPAP on port 80 use the new adapter.
 
 ### Installation
 
@@ -61,7 +61,7 @@ Some P110/P115 firmware versions — notably P115 firmware 1.4.x — reject batc
 
 Enter the plug's local IP address, your Tapo account email address and password. Repeat the setup for every plug you want to add.
 
-> In the Tapo app, enable **Compatibility with third-party apps** for the account used by Home Assistant. Assigning a fixed IP address to each plug in your router is strongly recommended.
+> TPAP uses the normal Tapo account with no change to the third-party compatibility setting. Some KLAP firmware needs that setting. For TPAP, enter the plug’s private IPv4 address. A DHCP reservation is useful for either transport.
 
 The integration polls every 30 seconds by default. Open the integration entry and select **Configure** to change the interval.
 
@@ -82,7 +82,7 @@ Each plug provides:
 <summary><strong>The integration cannot connect</strong></summary>
 
 - Verify the plug's IP address and that Home Assistant can reach it on the local network.
-- Confirm the Tapo credentials and enable third-party app compatibility in the Tapo app.
+- Confirm the Tapo credentials. A rejected TPAP login is not retried automatically; verify the credentials before reloading. Only check the third-party compatibility setting if you are using KLAP.
 - Make sure the plug is online and not isolated from Home Assistant by a guest network or VLAN rule.
 </details>
 
@@ -109,7 +109,7 @@ Update the plug to the latest firmware available in the Tapo app. If the problem
 - Ein-/Ausschalten direkt aus Home Assistant
 - Einrichtung über die Benutzeroberfläche und einstellbares Abfrageintervall
 - Ein Konfigurationseintrag pro Steckdose
-- KLAP-Transport über Port 80 mit Einzelanfragen für hohe Firmware-Kompatibilität
+- KLAP oder TPAP lokal über HTTP-Port 80, jeweils mit Einzelanfragen
 - Einmalige automatische Sitzungswiederherstellung bei abgelehnter KLAP-Sitzung
 
 ### Unterstützte Geräte
@@ -123,7 +123,7 @@ Update the plug to the latest firmware available in the Tapo app. If the problem
 
 ### Warum diese Integration?
 
-Einige Firmware-Versionen der P110/P115 — insbesondere P115 Firmware 1.4.x — lehnen gebündelte `multipleRequest`-Anfragen trotz erfolgreicher Anmeldung mit HTTP 403 ab. Tapo Energy sendet jede Abfrage einzeln und verwendet ausdrücklich KLAP über Port 80. Dadurch wird der problematische Sammelabfrage-Pfad vermieden, während die Kommunikation lokal bleibt.
+Einige Firmware-Versionen der P110/P115 — insbesondere P115 Firmware 1.4.x — lehnen gebündelte `multipleRequest`-Anfragen trotz erfolgreicher Anmeldung mit HTTP 403 ab. Tapo Energy sendet jede Abfrage einzeln. Der bisherige KLAP-Pfad bleibt erhalten. Steckdosen, die kontobasiertes TPAP auf dem lokalen Port 80 anbieten, verwenden den neuen Adapter.
 
 ### Installation
 
@@ -146,7 +146,7 @@ Einige Firmware-Versionen der P110/P115 — insbesondere P115 Firmware 1.4.x —
 
 Die lokale IP-Adresse der Steckdose sowie E-Mail-Adresse und Passwort des Tapo-Kontos eingeben. Die Einrichtung für jede weitere Steckdose wiederholen.
 
-> In der Tapo-App muss für das verwendete Konto **Kompatibilität mit Drittanbieter-Apps** aktiviert sein. Eine feste IP-Adresse beziehungsweise DHCP-Reservierung für jede Steckdose wird dringend empfohlen.
+> TPAP nutzt das normale Tapo-Konto, ohne die Drittanbieter-Kompatibilität zu ändern. Manche KLAP-Firmware benötigt diese Option. Für TPAP die private IPv4-Adresse der Steckdose eingeben. Eine DHCP-Reservierung ist bei beiden Protokollen hilfreich.
 
 Standardmäßig fragt die Integration alle 30 Sekunden neue Werte ab. Über **Konfigurieren** am Integrationseintrag lässt sich das Intervall ändern.
 
@@ -167,7 +167,7 @@ Jede Steckdose stellt bereit:
 <summary><strong>Die Integration kann keine Verbindung herstellen</strong></summary>
 
 - IP-Adresse prüfen und sicherstellen, dass Home Assistant die Steckdose im lokalen Netzwerk erreicht.
-- Tapo-Zugangsdaten prüfen und die Kompatibilität mit Drittanbieter-Apps in der Tapo-App aktivieren.
+- Tapo-Zugangsdaten prüfen. Nach einem abgelehnten TPAP-Login wird nicht automatisch erneut versucht, sich anzumelden: Zugangsdaten prüfen und den Eintrag neu laden. Die Drittanbieter-Kompatibilität nur bei KLAP prüfen.
 - Sicherstellen, dass die Steckdose online ist und nicht durch Gastnetz- oder VLAN-Regeln von Home Assistant getrennt wird.
 </details>
 
@@ -185,19 +185,27 @@ Die Steckdose über die Tapo-App auf die neueste verfügbare Firmware aktualisie
 
 ---
 
+## TXLabs contribution / TXLabs-Beitrag
+
+TXLabs integrated the local TPAP adapter and confirmed the P110 and P115 in practical testing with the firmware current at the time. The device test used TXLabs Energy Cockpit; the Python adapter in this fork was checked separately with automated tests.
+
+TXLabs hat den lokalen TPAP-Adapter integriert und P110 und P115 mit der zum Testzeitpunkt aktuellen Firmware im Praxiseinsatz bestätigt. Der Gerätetest erfolgte im TXLabs Energy Cockpit. Der Python-Adapter in diesem Fork wurde separat automatisiert geprüft.
+
+The original integration is by [MTTPoll](https://github.com/MTTPoll/tapo-energy). The TPAP adapter uses Mihai Dinculescu’s [tapo library](https://github.com/mihai-dinculescu/tapo) (MIT); the existing KLAP adapter uses [python-kasa](https://github.com/python-kasa/python-kasa).
+
 ## Technical details / Technische Details
 
-- Protocol / Protokoll: **KLAP**, HTTP port 80
-- Library / Bibliothek: [`python-kasa`](https://github.com/python-kasa/python-kasa)
+- Protocol / Protokoll: **KLAP** or account-based **TPAP**, local HTTP port 80. TPAP encrypts the application session even though the transport is HTTP.
+- Libraries / Bibliotheken: [`python-kasa`](https://github.com/python-kasa/python-kasa) (KLAP) and [`tapo`](https://pypi.org/project/tapo/0.13.0/) (TPAP).
 - Polling / Abfrage: `get_device_info` and `get_energy_usage` as individual requests
 - Control / Steuerung: `set_device_info`
 - Update interval / Intervall: 30 seconds by default
 
 ## Contributing / Mitwirken
 
-Bug reports and pull requests are welcome. Please include the plug model, firmware version and relevant `tapo_energy` log entries in issue reports.
+Bug reports and pull requests are welcome. Please include the plug model, firmware version and relevant `tapo_energy` log entries in issue reports. Remove account data, IP/MAC addresses, and device IDs before posting.
 
-Fehlerberichte und Pull Requests sind willkommen. Bitte bei Fehlern Steckdosenmodell, Firmware-Version und relevante `tapo_energy`-Protokolleinträge angeben.
+Fehlerberichte und Pull Requests sind willkommen. Bitte bei Fehlern Steckdosenmodell, Firmware-Version und relevante `tapo_energy`-Protokolleinträge angeben. Vor dem Teilen Kontodaten, IP-/MAC-Adressen und Geräte-IDs entfernen.
 
 ## License / Lizenz
 
